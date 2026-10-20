@@ -1,0 +1,281 @@
+#!/usr/bin/env bash
+# Integration tests for bin/chatlog. No external test framework required.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CLI="$ROOT/bin/chatlog"
+TMPROOT="$(mktemp -d /tmp/opencode/chatlog-tests.XXXXXX)"
+RESULTS="$TMPROOT/results"
+: >"$RESULTS"
+trap 'rm -rf "$TMPROOT"' EXIT
+
+ok()   { printf 'ok\n' >>"$RESULTS"; printf 'ok - %s\n' "$1"; }
+bad()  { printf 'bad\n' >>"$RESULTS"; printf 'not ok - %s\n' "$1" >&2; printf '  %s\n' "$2" >&2; }
+
+assert_contains() {
+  local hay="$1" needle="$2" name="$3"
+  if [[ "$hay" == *"$needle"* ]]; then ok "$name"; else bad "$name" "missing: $needle"; fi
+}
+assert_not_contains() {
+  local hay="$1" needle="$2" name="$3"
+  if [[ "$hay" != *"$needle"* ]]; then ok "$name"; else bad "$name" "unexpected: $needle"; fi
+}
+assert_eq() {
+  local got="$1" want="$2" name="$3"
+  if [[ "$got" == "$want" ]]; then ok "$name"; else bad "$name" "got '$got' want '$want'"; fi
+}
+assert_empty() {
+  local got="$1" name="$2"
+  if [[ -z "$got" ]]; then ok "$name"; else bad "$name" "expected empty, got: $got"; fi
+}
+
+new_repo() {
+  local dir="$TMPROOT/$1"
+  mkdir -p "$dir"
+  cd "$dir" || return 1
+  git init -q
+  git config user.email test@example.com
+  git config user.name test
+  git config commit.gpgsign false
+  printf 'def resize(w):\n    return w * 2\n\ndef other():\n    return 1\n' >code.py
+  git add code.py
+  git commit -qm init
+  printf '%s\n' "$dir"
+}
+
+# ---------------------------------------------------------------------------
+# 1. Basic capture and every query surface
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo basic)" || exit 1
+  cd "$repo" || exit 1
+
+  "$CLI" pre-turn --session s1 --prompt "Never resize above 1568px; breaks tile math. Use integer tiles." >/dev/null
+  printf 'def resize(w):\n    return min(w, 1568) * 2\n\ndef other():\n    return 1\n' >code.py
+  "$CLI" post-turn --session s1 --reply "Clamped resize to 1568." --outcome succeeded >/dev/null
+
+  log="$("$CLI" log)"
+  assert_contains "$log" "sync: pre-turn baseline" "basic: sync commit exists"
+  assert_contains "$log" "chat: Never resize above 1568px" "basic: chat commit exists"
+
+  parents="$(git rev-list --parents -n 1 refs/chats/history | wc -w)"
+  assert_eq "$parents" "2" "basic: chat commit has exactly one parent"
+
+  why="$("$CLI" why code.py:resize --session q1)"
+  assert_contains "$why" "Never resize above 1568px" "basic: why(function) returns the turn"
+  assert_contains "$why" "constraint" "basic: why renders a constraint bullet"
+
+  lines="$("$CLI" why code.py:1,3 --session q2)"
+  assert_contains "$lines" "Never resize above 1568px" "basic: why(lines) returns the turn"
+
+  search="$("$CLI" search 1568)"
+  assert_contains "$search" "chat: Never resize above 1568px" "basic: search finds the turn"
+
+  pick="$("$CLI" pickaxe 'min(w, 1568)')"
+  assert_contains "$pick" "chat: Never resize above 1568px" "basic: pickaxe finds the change"
+  if [[ "$pick" =~ ^[0-9a-f]{7}\ \[[^]]+\]\ chat: ]]; then
+    ok "basic: pickaxe output format"
+  else
+    bad "basic: pickaxe output format" "got: $pick"
+  fi
+
+  turn="$("$CLI" why code.py:resize --session q3 | sed -n 's/^- \[\([^ ]*\) .*/\1/p' | head -1)"
+  show="$("$CLI" show "$turn")"
+  assert_contains "$show" "--- transcript ---" "basic: show prints transcript"
+  assert_contains "$show" '"session": "s1"' "basic: show prints structured note"
+
+  notes="$(git notes --ref=chat-transcripts show refs/chats/history)"
+  constraints="$(jq -r '.constraints[0]' <<<"$notes")"
+  assert_contains "$constraints" "Never resize above 1568px" "basic: note contains extracted constraint"
+  assert_eq "$(jq -r '.prompt_excerpt' <<<"$notes")" \
+    "Never resize above 1568px; breaks tile math. Use integer tiles." \
+    "basic: note preserves prompt excerpt"
+)
+
+# ---------------------------------------------------------------------------
+# 2. Chat commits are pure: manual edits land in sync commits, not chat diffs
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo pure)" || exit 1
+  cd "$repo" || exit 1
+
+  "$CLI" pre-turn --session p1 --prompt "Baseline" >/dev/null
+
+  # User edits between turns: must be absorbed by the next pre-turn sync.
+  printf 'manual user edit\n' >manual.txt
+  "$CLI" pre-turn --session p1 --prompt "Second turn" >/dev/null
+
+  # Agent turn: only code.py changes.
+  printf 'def resize(w):\n    return min(w, 1568) * 2\n\ndef other():\n    return 1\n' >code.py
+  "$CLI" post-turn --session p1 --reply "Clamped." --outcome succeeded >/dev/null
+
+  chat="$(git rev-parse refs/chats/history)"
+  changed="$(git diff --name-only "$chat^" "$chat")"
+  assert_eq "$changed" "code.py" "pure: chat diff excludes manual edits"
+  assert_contains "$(git show "$chat^:manual.txt" 2>/dev/null)" "manual user edit" \
+    "pure: manual edit captured in the sync baseline"
+
+  # The sync chain must be linear: no commit has more than one parent.
+  if git rev-list --parents refs/chats/history | awk 'NF > 2 { bad = 1 } END { exit bad ? 1 : 0 }'; then
+    ok "pure: chat ref is a linear chain"
+  else
+    bad "pure: chat ref is a linear chain" "found a merge commit"
+  fi
+
+  # Many syncs must not starve the function lookup.
+  for i in 1 2 3; do
+    printf 'sync padding %s\n' "$i" >>manual.txt
+    "$CLI" pre-turn --session p1 --prompt "Padding turn $i" >/dev/null
+    printf 'def resize(w):\n    return min(w, 1568) * %s\n\ndef other():\n    return 1\n' "$((i + 2))" >code.py
+    "$CLI" post-turn --session p1 --reply "Turn $i" --outcome succeeded >/dev/null
+  done
+
+  why="$("$CLI" why code.py:resize --session p2)"
+  assert_contains "$why" "chat:" "pure: why survives intervening sync commits"
+  assert_contains "$why" "Padding turn" "pure: why returns a real chat turn"
+)
+
+# ---------------------------------------------------------------------------
+# 3. Deduplication is per (session, turn, file)
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo dedupe)" || exit 1
+  cd "$repo" || exit 1
+
+  "$CLI" pre-turn --session d1 --prompt "Never use floats here" >/dev/null
+  printf 'def resize(w):\n    return min(w, 1568) * 2\n\ndef other():\n    return 2\n' >code.py
+  "$CLI" post-turn --session d1 --reply "Done" --outcome succeeded >/dev/null
+
+  first="$("$CLI" why code.py:resize --session d1)"
+  second="$("$CLI" why code.py:resize --session d1)"
+  assert_contains "$first" "Never use floats here" "dedupe: first lookup returns memory"
+  assert_empty "$second" "dedupe: second lookup in same session is suppressed"
+
+  other_session="$("$CLI" why code.py:resize --session d2)"
+  assert_contains "$other_session" "Never use floats here" "dedupe: other session still sees memory"
+
+  other_file="$("$CLI" why code.py:other --session d1)"
+  assert_contains "$other_file" "Never use floats here" "dedupe: same turn is not suppressed for another symbol"
+)
+
+# ---------------------------------------------------------------------------
+# 4. Secret redaction never touches the working tree
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo secret)" || exit 1
+  cd "$repo" || exit 1
+
+  "$CLI" pre-turn --session x1 --prompt "Baseline" >/dev/null
+  printf 'def resize(w):\n    return min(w, 1568) * 2\n\ndef other():\n    return 1\n' >code.py
+  "$CLI" post-turn --session x1 --reply "Done" --outcome succeeded >/dev/null
+
+  printf '\nAPI_KEY="sk-proj-abcdefghijklmnopqrstuvwxyz123456"\n' >>code.py
+  err="$("$CLI" pre-turn --session x2 --prompt "Do not leak keys" 2>&1)"
+  assert_contains "$err" "secret-like content" "secret: warning is emitted"
+
+  if grep -q 'sk-proj' code.py; then
+    ok "secret: working tree is untouched"
+  else
+    bad "secret: working tree is untouched" "the secret was removed from disk"
+  fi
+
+  snap="$(git show refs/chats/history:code.py 2>/dev/null || true)"
+  assert_not_contains "$snap" "sk-proj" "secret: snapshot excludes the secret"
+
+  "$CLI" post-turn --session x2 --reply "No change" --outcome succeeded >/dev/null
+)
+
+# ---------------------------------------------------------------------------
+# 5. Unborn HEAD
+# ---------------------------------------------------------------------------
+(
+  dir="$TMPROOT/unborn"
+  mkdir -p "$dir"
+  cd "$dir" || exit 1
+  git init -q
+  git config user.email test@example.com
+  git config user.name test
+
+  "$CLI" pre-turn --session u1 --prompt "First turn before any commit" >/dev/null
+  printf 'x = 1\n' >new.py
+  "$CLI" post-turn --session u1 --reply "Added new.py" --outcome succeeded >/dev/null
+
+  if git show-ref --verify --quiet refs/chats/history; then
+    ok "unborn: chat ref exists"
+  else
+    bad "unborn: chat ref exists" "no ref created"
+  fi
+  assert_contains "$("$CLI" log)" "sync: pre-turn baseline" "unborn: sync root created"
+  root_parents="$(git rev-list --parents -n 1 "$(git rev-list --max-parents=0 refs/chats/history | head -1)" | wc -w)"
+  assert_eq "$root_parents" "1" "unborn: history starts at a root commit"
+)
+
+# ---------------------------------------------------------------------------
+# 6. Linked worktrees get isolated refs
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo worktree)" || exit 1
+  cd "$repo" || exit 1
+
+  git worktree add -q "$TMPROOT/wt" -b wt HEAD
+  cd "$TMPROOT/wt" || exit 1
+
+  "$CLI" pre-turn --session w1 --prompt "Worktree: never use floats here" >/dev/null
+  printf 'def resize(w):\n    return min(w, 1568) * 3\n\ndef other():\n    return 1\n' >code.py
+  "$CLI" post-turn --session w1 --reply "Changed multiplier" --outcome succeeded >/dev/null
+
+  refs="$(git -C "$repo" for-each-ref --format='%(refname)' refs/chats)"
+  assert_contains "$refs" "refs/chats/worktrees/" "worktree: uses a per-worktree ref"
+  why="$("$CLI" why code.py:resize --session w2)"
+  assert_contains "$why" "Worktree: never use floats here" "worktree: why uses the worktree chain"
+
+  git -C "$repo" worktree remove -f "$TMPROOT/wt" >/dev/null 2>&1 || true
+)
+
+# ---------------------------------------------------------------------------
+# 7. Stdin adapters (Claude Code-shaped payloads)
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo stdin)" || exit 1
+  cd "$repo" || exit 1
+
+  payload='{"session_id":"s20","prompt":"Do not use Redis; it breaks the cache tests. Keep integer math."}'
+  printf '%s' "$payload" | "$CLI" pre-turn-from-stdin >/dev/null
+  printf 'def resize(w):\n    return min(w, 1568) * 4\n\ndef other():\n    return 1\n' >code.py
+  printf '%s' '{"session_id":"s20","last_assistant_message":"Changed multiplier.","outcome":"succeeded"}' |
+    "$CLI" post-turn-from-stdin >/dev/null
+
+  why="$("$CLI" why code.py:resize --session s21)"
+  assert_contains "$why" "Do not use Redis" "stdin: pre/post adapters capture the turn"
+
+  hook="$(printf '%s' '{"session_id":"s22","tool_input":{"file_path":"code.py","offset":1,"limit":3}}' |
+    "$CLI" read-hook-from-stdin)"
+  assert_contains "$hook" "additionalContext" "stdin: read hook emits additionalContext"
+  assert_contains "$hook" "HISTORICAL MEMORY" "stdin: read hook labels memory as untrusted"
+
+  empty="$(printf '%s' '{"session_id":"s22","tool_input":{}}' | "$CLI" read-hook-from-stdin)"
+  assert_empty "$empty" "stdin: read hook is silent without a path"
+)
+
+# ---------------------------------------------------------------------------
+# 8. Empty history is not an error
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo empty)" || exit 1
+  cd "$repo" || exit 1
+
+  out="$("$CLI" why code.py:resize --session e1 2>/dev/null)"
+  status=$?
+  assert_empty "$out" "empty: why is silent before capture"
+  assert_eq "$status" "0" "empty: why exits successfully"
+
+  out="$("$CLI" search nothing 2>/dev/null)"
+  assert_empty "$out" "empty: search is silent before capture"
+)
+
+PASS="$(grep -c '^ok$' "$RESULTS" 2>/dev/null || true)"
+FAIL="$(grep -c '^bad$' "$RESULTS" 2>/dev/null || true)"
+PASS="${PASS:-0}"
+FAIL="${FAIL:-0}"
+printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+(( FAIL == 0 ))
