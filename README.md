@@ -4,7 +4,7 @@
 
 `chatlog` records each agent turn as a hidden Git commit, stores the prompt and reply in Git notes, and retrieves memory by function, line range, symbol, or pickaxe search. No LLM summaries. No vector database. No transcript dump into the context window.
 
-[![tests](https://img.shields.io/badge/tests-37%20passing-brightgreen)](tests/test_chatlog.sh)
+[![test](https://github.com/Shushant17711/git-episodic-memory/actions/workflows/test.yml/badge.svg)](https://github.com/Shushant17711/git-episodic-memory/actions/workflows/test.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![shell](https://img.shields.io/badge/shell-bash-4EAA25?logo=gnubash&logoColor=white)](bin/chatlog)
 [![git](https://img.shields.io/badge/storage-git--native-F05032?logo=git&logoColor=white)](docs/architecture.md)
@@ -395,19 +395,8 @@ The test suite creates throwaway repositories and covers:
 - read-hook JSON output
 - empty history
 
-A GitHub Actions workflow template lives at
-[`docs/github-actions-test.yml`](docs/github-actions-test.yml). Copy it to
-`.github/workflows/test.yml` after granting the `workflow` scope to your GitHub
-CLI token:
-
-```bash
-gh auth refresh -s workflow
-mkdir -p .github/workflows
-cp docs/github-actions-test.yml .github/workflows/test.yml
-git add .github/workflows/test.yml
-git commit -m "ci: enable workflow"
-git push
-```
+CI runs `tests/test_chatlog.sh` and `tests/plugin-smoke.mjs` on every push to
+`main` and on pull requests.
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the invariants a PR must preserve.
 
