@@ -4,6 +4,19 @@ All notable changes are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-10-20
+
+### Changed
+
+- Enabled GitHub Actions CI (engine integration tests plus plugin smoke test) on
+  pushes to `main` and on pull requests.
+- Switched the README badge from a static test count to the live Actions status.
+
+### Fixed
+
+- Removed the temporary workflow-scope installation workaround now that CI is
+  enabled.
+
 ## [0.1.0] - 2026-10-20
 
 ### Added
