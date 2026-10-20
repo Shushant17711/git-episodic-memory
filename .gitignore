@@ -1,0 +1,13 @@
+# Generated / local
+*.log
+*.tmp
+*.bak
+*.swp
+.DS_Store
+node_modules/
+.env
+.env.*
+!.env.example
+
+# Test / runtime state
+.git/chatlog-state/

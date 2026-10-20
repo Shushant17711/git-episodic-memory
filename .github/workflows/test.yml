@@ -1,0 +1,31 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y jq
+
+      - name: Bash syntax
+        run: bash -n bin/chatlog install.sh uninstall.sh tests/test_chatlog.sh
+
+      - name: Engine integration tests
+        run: ./tests/test_chatlog.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Plugin smoke test
+        run: node tests/plugin-smoke.mjs

@@ -13,7 +13,8 @@ CHAT_REF_DEFAULT="refs/chats/history"
 NOTE_REF="refs/notes/chat-transcripts"
 ZERO_OID="0000000000000000000000000000000000000000"
 
-SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF="$SELF_DIR/$(basename "${BASH_SOURCE[0]}")"
 
 die()  { printf 'chatlog: %s\n' "$*" >&2; exit 1; }
 warn() { printf 'chatlog: warning: %s\n' "$*" >&2; }
@@ -101,6 +102,7 @@ now_turn_id() {
 
 # Run a command while holding the repo-wide chatlog lock.
 locked() {
+  command -v flock >/dev/null || die "flock not found (Linux: util-linux; macOS: brew install flock)"
   (
     flock -x 200
     "$@"

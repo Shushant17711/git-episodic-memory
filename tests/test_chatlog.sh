@@ -4,7 +4,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI="$ROOT/bin/chatlog"
-TMPROOT="$(mktemp -d /tmp/opencode/chatlog-tests.XXXXXX)"
+TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/chatlog-tests.XXXXXX")"
 RESULTS="$TMPROOT/results"
 : >"$RESULTS"
 trap 'rm -rf "$TMPROOT"' EXIT
