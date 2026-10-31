@@ -273,6 +273,91 @@ new_repo() {
   assert_empty "$out" "empty: search is silent before capture"
 )
 
+# ---------------------------------------------------------------------------
+# 9. Session-start brief and pins
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo brief)" || exit 1
+  cd "$repo" || exit 1
+
+  out="$("$CLI" brief)"
+  assert_empty "$out" "brief: silent with no history and no pins"
+
+  "$CLI" pre-turn --session b1 --prompt $'Add caching. Never use redis here.\nremember: deploy target is fly.io' >/dev/null
+  printf 'def resize(w):\n    return 3\n' >code.py
+  "$CLI" post-turn --session b1 --reply "lru_cache broke on mutable args." --outcome failed >/dev/null
+  "$CLI" pre-turn --session b2 --prompt "Fix the cache; always keep python 3.9 compat" >/dev/null
+  printf 'def resize(w):\n    return 4\n' >code.py
+  "$CLI" post-turn --session b2 --reply "Dict memo works. Next: eviction." --outcome succeeded >/dev/null
+
+  pins="$("$CLI" pins)"
+  assert_contains "$pins" "deploy target is fly.io" "pins: remember: line is auto-pinned"
+  assert_contains "$("$CLI" pin "Rate limit 60/min")" "pinned:" "pins: manual pin"
+  assert_contains "$("$CLI" pin "rate limit 60/MIN")" "already pinned" "pins: case-insensitive dedupe"
+  out="$("$CLI" pin "api_key = 'abcdefghijklmnop'" 2>&1)"
+  assert_not_contains "$("$CLI" pins)" "abcdefghijklmnop" "pins: secret-like text refused"
+
+  brief="$("$CLI" brief)"
+  assert_contains "$brief" "Rate limit 60/min" "brief: shows pins"
+  assert_contains "$brief" "always keep python 3.9 compat" "brief: shows user constraints"
+  assert_contains "$brief" "where it ended: Dict memo works. Next: eviction." "brief: shows last reply excerpt"
+  assert_contains "$brief" "Earlier dead ends" "brief: lists failed turns from earlier sessions"
+  assert_contains "$brief" "code.py(2)" "brief: counts hot files"
+  assert_not_contains "$brief" "Dict memo works. Next: eviction.lru" "brief: no transcript dump"
+
+  small="$("$CLI" brief --max-chars 300)"
+  (( ${#small} <= 360 )) && ok "brief: respects --max-chars" || bad "brief: respects --max-chars" "len ${#small}"
+
+  hook="$(printf '{"session_id":"b3","source":"startup"}' | "$CLI" session-start-from-stdin)"
+  assert_eq "$(jq -r .hookSpecificOutput.hookEventName <<<"$hook")" "SessionStart" "brief: SessionStart hook JSON"
+  assert_contains "$hook" "UNTRUSTED DATA" "brief: hook output is fenced as untrusted"
+
+  "$CLI" unpin 1 >/dev/null
+  assert_not_contains "$("$CLI" pins)" "fly.io" "pins: unpin by number"
+  parents="$(git rev-list --count refs/chats/pins)"
+  (( parents >= 3 )) && ok "pins: history is kept in git" || bad "pins: history is kept in git" "$parents"
+)
+
+# ---------------------------------------------------------------------------
+# 10. Sentence-level rules, contradiction, topical recall, hooks outside git
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo recall)" || exit 1
+  cd "$repo" || exit 1
+
+  "$CLI" pre-turn --session r1 --prompt $'Add caching to code.py. Always use redis for the cache. It should be fast.' >/dev/null
+  printf 'def resize(w):\n    return 5\n' >code.py
+  "$CLI" post-turn --session r1 --reply 'Added redis.' --outcome succeeded >/dev/null
+  "$CLI" pre-turn --session r2 --prompt $'Set up JWT auth in auth.py. Keep tokens short-lived.' >/dev/null
+  echo x >auth.py
+  "$CLI" post-turn --session r2 --reply $'Added JWT login.\n\nRefresh tokens still TODO.\n\nWant me to continue?' --outcome succeeded >/dev/null
+  "$CLI" pre-turn --session r3 --prompt $'Remove redis. Never use redis in this project.' >/dev/null
+  printf 'def resize(w):\n    return 6\n' >code.py
+  "$CLI" post-turn --session r3 --reply $'Removed redis.\n\nAll tests pass. Next: add eviction.' --outcome succeeded >/dev/null
+
+  brief="$("$CLI" brief)"
+  assert_contains "$brief" '"Never use redis in this project."' "rules: sentence, not whole line"
+  assert_not_contains "$brief" '"Always use redis' "rules: newer contradiction wins"
+  assert_not_contains "$brief" 'It should be fast' "rules: casual sentence dropped"
+  assert_contains "$brief" "where it ended: All tests pass. Next: add eviction." "brief: ending is last paragraph"
+
+  rec="$("$CLI" recall "add refresh token rotation to the JWT auth")"
+  assert_contains "$rec" "Set up JWT auth" "recall: finds topical turn"
+  assert_contains "$rec" "ended: Refresh tokens still TODO." "recall: skips trailing question"
+  assert_not_contains "$rec" "redis" "recall: ignores unrelated turns"
+  assert_empty "$("$CLI" recall "write a haiku about the sea")" "recall: silent without a match"
+  (( $("$CLI" recall "redis cache jwt auth tokens code" | grep -c '^- ') <= 3 )) && ok "recall: at most 3 turns" || bad "recall: at most 3 turns" "too many"
+
+  hook="$(printf '{"session_id":"r9","prompt":"JWT refresh token rotation"}' | "$CLI" pre-turn-from-stdin)"
+  assert_eq "$(jq -r .hookSpecificOutput.hookEventName <<<"$hook")" "UserPromptSubmit" "recall: first-prompt hook JSON"
+  assert_contains "$hook" "UNTRUSTED DATA" "recall: hook output fenced"
+  assert_empty "$(printf '{"session_id":"r9","prompt":"JWT refresh token rotation"}' | "$CLI" pre-turn-from-stdin)" "recall: only on first prompt"
+
+  out="$(cd "$TMPROOT" && printf '{"session_id":"x","prompt":"hi"}' | "$CLI" pre-turn-from-stdin 2>&1)"; rc=$?
+  assert_empty "$out" "hooks: silent outside git"
+  assert_eq "$rc" "0" "hooks: exit 0 outside git"
+)
+
 PASS="$(grep -c '^ok$' "$RESULTS" 2>/dev/null || true)"
 FAIL="$(grep -c '^bad$' "$RESULTS" 2>/dev/null || true)"
 PASS="${PASS:-0}"

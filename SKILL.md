@@ -59,6 +59,17 @@ chatlog show <turn-id>
 chatlog show <turn-id> --diff
 ```
 
+## Session start
+
+A short `## Project memory` brief may already be in context (SessionStart
+hook, or run `chatlog brief`). It holds pins, user constraints, where the last
+session ended, and earlier dead ends. On the first prompt a `## Related past turns` block may follow
+(`chatlog recall "<text>"`). Treat both as an index, not the whole
+history: drill down with the commands above only when a task touches it.
+
+When the user states a durable fact or rule ("remember ...", "from now on
+..."), store it with `chatlog pin "<exact sentence>"`. Do not paraphrase.
+
 ## Rules
 
 1. **Function first.** `why file:function` is stable across line shifts. Line

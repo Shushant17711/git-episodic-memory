@@ -203,6 +203,9 @@ chatlog why path/to/file.py:function
 | `chatlog search "text"` | Search chat subjects and bodies |
 | `chatlog show <turn> [--diff]` | Full transcript and optional diff |
 | `chatlog log [N]` | Recent chat and sync commits |
+| `chatlog brief [--max-chars N]` | Bounded session-start context (default ≤1800 chars) |
+| `chatlog recall "prompt"` | Up to 3 past turns matching a prompt's keywords |
+| `chatlog pin "fact"` / `pins` / `unpin <n\|text>` | Durable facts shown in every brief |
 | `chatlog doctor` | Paths, refs, commit count, recent entries |
 
 Environment overrides:
@@ -278,7 +281,31 @@ Read the full design in [`docs/architecture.md`](docs/architecture.md).
 
 ## Context discipline
 
-Memory is useful only when it is small. The engine and skill enforce:
+Memory is useful only when it is small. Recall happens in three tiers:
+
+| Tier | When | Size | Source |
+|---|---|---|---|
+| 0. `brief` | Injected once at session start (SessionStart hook) | ≤1800 chars | pins, extracted user constraints, last session's prompts + the agent's own final reply, earlier dead ends, hot files |
+| 0b. `recall` | Injected on the first prompt of a session (UserPromptSubmit hook) | ≤3 turns, ≤20 lines | IDF-weighted keyword match of that prompt against past subjects, files, prompts and reply endings |
+| 1. `why` / `search` / `pickaxe` | On demand, when touching code | ≤20 lines | turn trailers and notes |
+| 2. `show <turn> [--diff]` | Rarely, one turn | full | transcript note and diff |
+
+The brief is zero-LLM: it only selects and truncates text that already exists.
+The "where it ended" line is the last paragraph of the agent's final reply
+(skipping a trailing question), which is usually the status. User rules are
+single sentences containing never/always/must/avoid/prefer/…; similar rules
+are merged, the newest wording wins (so a reversal replaces the old rule), and
+rules repeated across sessions rank first.
+
+The brief is generic because it runs before you type. `recall` fixes that: on
+the session's first prompt it finds the past turns that share the prompt's
+rarer words and adds them, or adds nothing when nothing matches. Hooks exit
+silently outside Git repositories. Facts that must survive every session belong in
+pins: `chatlog pin "deploy target is fly.io"`, or write `remember: ...` on its
+own line in any prompt. Pins live on `refs/chats/pins`; every change is a
+commit, so an unpin can be recovered.
+
+The engine and skill also enforce:
 
 - **3 turns maximum** per `why` call
 - **3 bullets maximum** per turn

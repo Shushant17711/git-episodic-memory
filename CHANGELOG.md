@@ -4,6 +4,29 @@ All notable changes are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `chatlog brief`: bounded (≤1800 chars), zero-LLM session-start context made
+  of pins, extracted user constraints, the last session's turns and final
+  reply excerpt, earlier failed turns, and hot files.
+- `chatlog session-start-from-stdin` plus a `SessionStart` entry in the Claude
+  Code example settings.
+- Pins: `chatlog pin` / `pins` / `unpin` on `refs/chats/pins`, auto-captured
+  from `remember:` / `pin:` / `note to self:` prompt lines; secret-like text is
+  refused.
+- `chatlog recall "prompt"`: zero-LLM keyword retrieval (IDF-weighted, ≤3
+  turns); the UserPromptSubmit hook injects it on a session's first prompt.
+
+### Changed
+- Brief rules are single sentences, merged by token overlap; newest wording
+  wins and rules repeated across sessions rank first.
+- "Where it ended" uses the last paragraph of the final reply, not the first
+  400 characters; orphan headings are dropped on truncation; pins beyond 10
+  show "+N more"; hot files need at least 2 touches.
+- Hook entry points exit silently outside Git repositories.
+
 ## [0.1.1] - 2026-10-20
 
 ### Changed
