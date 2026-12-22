@@ -358,6 +358,182 @@ new_repo() {
   assert_eq "$rc" "0" "hooks: exit 0 outside git"
 )
 
+# ---------------------------------------------------------------------------
+# Finding definitions: methods, constants, renames, several languages
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo definitions)" || exit 1
+  cd "$repo" || exit 1
+  mkdir -p src
+  cat >src/a.py <<'EOF'
+class Image:
+    """A picture."""
+
+    limit = 10
+
+    @property
+    def size(
+        self,
+    ) -> int:
+        text = """
+not the end of the method
+"""
+        return 1
+
+    def resize(self, w):
+        return w
+
+
+class Video:
+    def resize(self, w):
+        return w
+
+
+MAX_CHUNK_TOKENS = 100
+
+
+async def fetch(url):
+    return resize(url)
+EOF
+  cat >src/a.ts <<'EOF'
+export class Store<T> {
+  private items: T[] = [];
+  async load(id: string): Promise<T> {
+    return this.items[0];
+  }
+}
+export const area = (w: number) => {
+  return w;
+};
+describe('load', () => {
+  load(1);
+});
+EOF
+  cat >src/a.go <<'EOF'
+package a
+
+type Command struct {
+	Name string
+}
+
+func (c *Command) Run(x int) error {
+	return nil
+}
+
+func (runner) runn(x int) int {
+	return x
+}
+
+func Run() {
+	script := `
+echo at column zero
+}
+`
+	use(script, 1)
+}
+EOF
+  cat >src/a.rs <<'EOF'
+pub struct Pool;
+
+impl Pool {
+    pub fn get(&self) -> u8 {
+        1
+    }
+}
+EOF
+  cat >src/a.java <<'EOF'
+public class Job {
+    static final int RETRIES = 3;
+
+    public List<String> names(int a,
+                              int b) {
+        return null;
+    }
+}
+EOF
+  git add -A && git commit -qm sources
+
+  turn() { # turn PROMPT SED-EXPRESSION FILE
+    "$CLI" pre-turn --session s --prompt "$1" >/dev/null
+    sed -i.bak "$2" "$3" && rm -f "$3.bak"
+    "$CLI" post-turn --session s --reply done >/dev/null
+  }
+  why() { "$CLI" why "$1" --session "q$BASHPID"; }  # a new session each time: `why` never repeats itself in one
+
+  turn "image method edit"   '0,/return w/s//return w + 1/'       src/a.py
+  turn "video method edit"   '/class Video/,$s/return w$/return w - 1/' src/a.py
+  turn "property edit"       's/        return 1$/        return 2/' src/a.py
+  turn "constant edit"       's/= 100/= 200/'                      src/a.py
+  turn "async edit"          's/return resize(url)/return url/'    src/a.py
+  turn "ts method edit"      's/this.items\[0\]/this.items[1]/'    src/a.ts
+  turn "ts arrow edit"       's/  return w;/  return w * w;/'      src/a.ts
+  turn "ts call edit"        's/  load(1)/  load(2)/'              src/a.ts
+  turn "go method edit"      's/	return nil/	return err/'        src/a.go
+  turn "go receiver edit"    's/	return x$/	return x + 1/' src/a.go
+  turn "go raw string edit"  's/use(script, 1)/use(script, 2)/'    src/a.go
+  turn "go struct edit"      's/Name string/Title string/'         src/a.go
+  turn "rust method edit"    's/        1$/        2/'             src/a.rs
+  turn "java method edit"    's/return null/return List.of()/'     src/a.java
+  turn "java constant edit"  's/RETRIES = 3/RETRIES = 5/'          src/a.java
+
+  assert_contains     "$(why src/a.py:Image.resize)" "image method edit" "why: Class.method"
+  assert_not_contains "$(why src/a.py:Image.resize)" "video method edit" "why: Class.method ignores the other class"
+  assert_contains     "$(why src/a.py:resize)"       "image method edit" "why: bare name finds one method"
+  assert_contains     "$(why src/a.py:resize)"       "video method edit" "why: bare name finds the other too"
+  assert_contains     "$(why src/a.py:size)"         "property edit"     "why: decorated, multi-line signature, docstring at column 0"
+  assert_not_contains "$(why src/a.py:size)"         "method edit"       "why: stops at the end of the method"
+  assert_contains     "$(why src/a.py:Image)"        "property edit"     "why: class includes its methods"
+  assert_not_contains "$(why src/a.py:Image)"        "video"             "why: class stops at the next class"
+  assert_contains     "$(why src/a.py:MAX_CHUNK_TOKENS)" "constant edit" "why: constant"
+  assert_contains     "$(why src/a.py:fetch)"        "async edit"        "why: async def"
+  assert_contains     "$(why src/a.ts:load)"         "ts method edit"    "why: TypeScript method"
+  assert_contains     "$(why src/a.ts:Store.load)"   "ts method edit"    "why: TypeScript Class.method"
+  assert_not_contains "$(why src/a.ts:load)"         "ts call edit"      "why: a call is not a definition"
+  assert_contains     "$(why src/a.ts:area)"         "ts arrow edit"     "why: arrow function"
+  assert_contains     "$(why src/a.go:Command.Run)"  "go method edit"    "why: Go Type.Method"
+  assert_contains     "$(why src/a.go:runner.runn)"  "go receiver edit"  "why: Go receiver whose name contains the method name"
+  assert_contains     "$(why src/a.go:Run)"          "go raw string edit" "why: a raw string at column 0 does not end the function"
+  assert_contains     "$(why src/a.go:Command)"      "go struct edit"    "why: Go struct"
+  assert_contains     "$(why src/a.rs:Pool::get)"    "rust method edit"  "why: Rust Type::method"
+  assert_contains     "$(why src/a.java:names)"      "java method edit"  "why: Java multi-line signature"
+  assert_contains     "$(why src/a.java:RETRIES)"    "java constant edit" "why: Java constant"
+  assert_empty        "$(why src/a.py:missing)"      "why: unknown name is silent"
+
+  turn "neighbour edit" 's/^class Video:/class Movie:/' src/a.py
+  assert_not_contains "$(why src/a.py:Image.resize)" "neighbour edit" "why: an edit next door is not reported"
+
+  # A staged rename is a new path that Git no longer lists as untracked.
+  "$CLI" pre-turn --session s --prompt "move the file" >/dev/null
+  git mv src/a.py src/b.py
+  "$CLI" post-turn --session s --reply done >/dev/null
+  git show refs/chats/history:src/b.py >/dev/null 2>&1; assert_eq "$?" "0" "capture: staged new files are recorded"
+  assert_contains "$(why src/b.py:Image.resize)" "image method edit" "why: follows a renamed file"
+  err="$("$CLI" why src/nothing.py:1,5 --session e 2>&1)"
+  assert_empty "$err" "why: line range in an unrecorded file is silent"
+)
+
+# ---------------------------------------------------------------------------
+# Search covers the whole prompt and the reply, not just the subject line
+# ---------------------------------------------------------------------------
+(
+  repo="$(new_repo searching)" || exit 1
+  cd "$repo" || exit 1
+  long="Please look at the upload handling again, slowly and carefully, because it broke twice this week."
+  "$CLI" pre-turn --session s --prompt "$long Deployment moves to \"fly.io\" on Friday." >/dev/null
+  "$CLI" post-turn --session s --reply "Switched to an LRU cache, 50% faster; see list[0]." >/dev/null
+  "$CLI" pre-turn --session s --prompt "try redis for the session cache" >/dev/null
+  "$CLI" post-turn --session s --reply "It works." >/dev/null
+
+  assert_contains "$("$CLI" search deployment)"      "moves to \"fly.io\"" "search: past the subject, with the matching text"
+  assert_contains "$("$CLI" search "LRU cache")"     "upload handling"     "search: replies"
+  assert_contains "$("$CLI" search "list[0]")"       "upload handling"     "search: query is literal text, not a regex"
+  assert_contains "$("$CLI" search 'to "fly.io"')"   "upload handling"     "search: quotes"
+  assert_contains "$("$CLI" search "cache redis")"   "try redis"           "search: all words, any order"
+  assert_not_contains "$("$CLI" search "cache redis")" "upload"            "search: every word is required"
+  assert_empty    "$("$CLI" search prompt_excerpt)"  "search: JSON keys do not match"
+  assert_eq "$("$CLI" search cache 1 | grep -c '^[0-9a-f]')" "1" "search: respects the limit"
+)
+
 PASS="$(grep -c '^ok$' "$RESULTS" 2>/dev/null || true)"
 FAIL="$(grep -c '^bad$' "$RESULTS" 2>/dev/null || true)"
 PASS="${PASS:-0}"

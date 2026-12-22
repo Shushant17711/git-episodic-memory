@@ -1,0 +1,10 @@
+{
+ "click": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+ "requests": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+ "httpx": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+ "zod": "a68a1aee7b3b4c189bac19680dd6f0a1ac9e9e9f",
+ "cobra": "7e347144575b042e329f09a3d14110197f6d293a",
+ "typer": "22c3b597b15ea3d154108adaff709ac3de299fcb",
+ "pinia": "f2077c78fa8825cb8a6e2e433c25783aedb91395",
+ "gin": "fb80bbdcf8d22f4e2fdc49adaae49ea2b58509f7"
+}
