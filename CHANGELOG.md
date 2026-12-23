@@ -6,7 +6,21 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `why file:method` returned nothing for methods inside a class, in every language, because Git's
+  default function rule only sees lines that start in column one.
+- `search` only looked at the first 72 characters of a prompt and never at replies, and treated the
+  query as a regular expression.
+- New files that were already staged (`git add`, `git mv`) were missing from snapshots, so a renamed
+  file lost its history until the next commit.
+- `why` reported turns that had only edited the lines next to a function.
+- `why file:1,20` printed a shell error for a file that was never recorded.
+
 ### Added
+
+- `why` accepts `Class.method`, constants, and names in Python, JavaScript, TypeScript, Go, Rust and Java.
+- `benchmarks/replay/`: replays real projects as agent turns and checks `why` against parsed source.
 
 - `chatlog brief`: bounded (≤1800 chars), zero-LLM session-start context made
   of pins, extracted user constraints, the last session's turns and final

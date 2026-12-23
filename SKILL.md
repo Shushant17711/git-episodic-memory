@@ -32,6 +32,8 @@ Prefer function-level history:
 
 ```bash
 chatlog why path/to/file.py:function_name
+chatlog why path/to/file.py:ClassName.method   # when several classes share a method name
+chatlog why path/to/file.py:MAX_CHUNK_TOKENS   # constants work too
 ```
 
 Use a line range only when there is no useful function boundary:
@@ -46,7 +48,7 @@ Find the turn that introduced or removed a symbol, error code, or config key:
 chatlog pickaxe "MAX_CHUNK_TOKENS"
 ```
 
-Find a zero-diff discussion by topic:
+Find a discussion by topic, anywhere in a prompt or reply:
 
 ```bash
 chatlog search "redis cache"

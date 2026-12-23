@@ -36,6 +36,21 @@ zero inference cost.
 | “What did the code look like at turn 19?” | `git show <turn>:path` |
 | “What did we decide about deployment?” | `chatlog search "deployment"` |
 
+## Does it find the right turn?
+
+Yes, and that's measured rather than assumed. [`benchmarks/replay/`](benchmarks/replay) takes the last 200
+commits of real projects, replays each one as an agent turn, and then asks `chatlog why` about functions,
+methods and classes. The right answers come from parsing every version of the code, not from Git.
+
+| `chatlog why file:name` finds the latest turn that changed it | Before | Now |
+|---|---|---|
+| Five projects used while fixing it: click, requests, httpx, zod, cobra | 503 of 750 (67%) | **739 of 750 (99%)** |
+| Three projects kept back until it was finished: typer, pinia, gin | 293 of 353 (83%) | **352 of 353 (99.7%)** |
+
+Methods were the gap: 85 of 307 before, 296 of 307 now. Of the turns it returns, 94% really did change that
+definition. Most of the rest come from asking for a name several classes share, such as `__init__`. Ask for
+`Class.method` and it's 98%.
+
 ## What it is — and is not
 
 **It is:**
@@ -197,10 +212,10 @@ chatlog why path/to/file.py:function
 |---|---|
 | `chatlog pre-turn --session ID --prompt TEXT` | Snapshot the pre-turn baseline |
 | `chatlog post-turn --session ID --reply TEXT [--outcome STATUS]` | Capture the turn |
-| `chatlog why file:function` | Function history (preferred) |
+| `chatlog why file:name` | History of a function, method, class or constant (preferred). Also `file:Class.method` |
 | `chatlog why file:start,end` | Line-range fallback |
 | `chatlog pickaxe "literal"` | Turn that introduced or removed a string |
-| `chatlog search "text"` | Search chat subjects and bodies |
+| `chatlog search "text"` | Search whole prompts, replies and file names. Exact phrase first, then all words |
 | `chatlog show <turn> [--diff]` | Full transcript and optional diff |
 | `chatlog log [N]` | Recent chat and sync commits |
 | `chatlog brief [--max-chars N]` | Bounded session-start context (default ≤1800 chars) |
@@ -250,9 +265,8 @@ and `git log -S` never have to resolve a merge. That is the core invariant.
 ### Retrieval
 
 ```bash
-# Function-level, filtered to chat turns before the limit is applied
-git log -L :calculate_tokens:src/image.py \
-  --grep='^chat:' -n 10 --no-patch --format='%H'
+# Function-level: chatlog finds the definition's lines, Git follows them back in time
+git log -L 40,62:src/image.py --grep='^chat:' -n 20 --no-patch --format='%H' refs/chats/history
 
 # Line-level, only when a function boundary is not useful
 git blame -w -M -L 40,90 -l refs/chats/history -- src/image.py
@@ -362,9 +376,12 @@ The engine does not depend on any agent-specific API. Only the thin adapters do.
 - **Line blame drifts mid-turn.** Prefer `file:function`.
 - **No retention/prune command yet.** The chain grows monotonically. Text is
   cheap; large binaries are excluded.
-- **Renames are not followed by `git log -L`.** Use `pickaxe` or explicit path
-  history.
-- **Early project.** The engine has 37 integration tests and the OpenCode adapter
+- **Renaming a function starts its history again.** Renaming or moving the *file* is fine.
+- **Definitions are found by layout, not by a parser.** Python, JavaScript, TypeScript, Go, Rust
+  and Java are tested. Unusual formatting can hide a definition or cut it short.
+- **The secret scan is blunt.** If a changed file has anything that looks like a secret, even an
+  example password in a docstring, that file is left out of the turn.
+- **Early project.** The engine has 101 integration checks and the OpenCode adapter
   has a mock-context smoke test; verify the adapter against your exact agent
   version.
 

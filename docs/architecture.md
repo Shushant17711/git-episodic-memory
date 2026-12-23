@@ -113,7 +113,7 @@ The snapshot must represent the current working tree without disturbing it:
 tmp_idx=$(mktemp)
 GIT_INDEX_FILE=$tmp_idx git read-tree HEAD      # clean base, no unmerged stages
 GIT_INDEX_FILE=$tmp_idx git add -u              # tracked changes
-# allowlisted untracked source files, one by one
+# allowlisted source files HEAD does not have, untracked or already staged, one by one
 tree=$(GIT_INDEX_FILE=$tmp_idx git write-tree)
 ```
 
@@ -152,15 +152,24 @@ if they match.
 
 ## Query paths
 
-### Function-level (`why file:function`)
+### Function-level (`why file:name`)
 
-```bash
-git log -L :func:path --grep='^chat:' -n 10 --no-patch --format='%H' refs/chats/history
-```
+1. `find_definitions` (awk) reads the file at the tip of the chain and prints the line range of
+   every definition of the name: functions, methods, classes, constants, `Class.method`.
+2. Git follows those lines back through the chain, across file renames:
 
-`--grep` filters commits **before** `-n` is applied, so sync commits do not
-consume the limit. `--no-patch` is mandatory: without it, `-L` emits diff text
-after each SHA and downstream parsing breaks.
+   ```bash
+   git log -L 40,62:path --grep='^chat:' -n 20 --no-patch --format='%H' refs/chats/history
+   ```
+3. `-L` also reports edits that only touch the lines next to a range, so the definition's text is
+   compared before and after each turn, and turns that left it alone are dropped.
+
+`git log -L :name:path` is only the fallback. Its default rule sees definitions that start in
+column one, so it misses every method, and Git ships no rule for JavaScript or TypeScript.
+
+`--grep` filters commits **before** `-n` is applied, so sync commits do not consume the limit.
+`--no-patch` is mandatory: without it, `-L` emits diff text after each SHA and downstream parsing
+breaks.
 
 ### Line-level (`why file:start,end`)
 
@@ -183,13 +192,10 @@ sync commits and any reachable real commits can appear in the output.
 
 ### Search (`search "text"`)
 
-```bash
-git log --first-parent -i --grep='text' --grep='^chat:' --all-match \
-  --format='%h %cs %s' refs/chats/history
-```
-
-`--all-match` requires both the topic and the `chat:` subject prefix. This is
-keyword search over raw prompts, not semantic search.
+Git greps commit messages and notes together (`git log --notes=... -F -i --grep`), which narrows
+the candidates quickly. jq then checks the real fields (subject, prompt, reply, files), so JSON
+keys never match. The exact phrase is tried first, then turns containing every word. This is
+keyword search over raw text, not semantic search.
 
 ### Output discipline
 
